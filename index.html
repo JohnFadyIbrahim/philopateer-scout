@@ -102,8 +102,9 @@ async function addG(){const u=$('#gl').value.trim();if(!/^(https:\/\/|photos\/|f
  await setDoc(doc(db,'gallery','g'+Date.now()),{kind:$('#gk').value,url:u,cap:$('#gc').value,at:new Date().toISOString()});toast('تمت الإضافة')}
 function scanView(){return `<div class="c"><h2>تسجيل الحضور</h2><label>الفعالية</label><select id="sel" onchange="setSel(this.value)">${events.map(e=>`<option value="${e._id}">${esc(e.title)}</option>`).join('')}</select>
 <video id="v" playsinline muted style="display:none"></video><div style="display:flex;gap:8px;margin:8px 0"><button class="g" onclick="startScan()">📷 مسح QR</button><button class="o" onclick="stopScan()">إيقاف</button></div>
-<label>أو أدخل رقم العضو</label><input id="mid" dir="ltr" placeholder="3-050812-0457"><button onclick="mark($('#mid').value.trim());$('#mid').value=''">تسجيل</button></div>
+<label>أو أدخل رقم العضو</label><input id="mid" dir="ltr" placeholder="3-050812-0457"><button onclick="markInput()">تسجيل</button></div>
 <div class="c"><h3>حضور الفعالية</h3>${att.filter(x=>x.eventId===sel).sort((a,b)=>b.at>a.at?1:-1).map(x=>{const m=members.find(m=>m.mid===x.mid);return `<div>${esc(m?.name||x.mid)} <span class="m">${esc(m?.raht||'')} · ${fmt(x.at)}</span></div>`}).join('')||'<span class="m">لا أحد بعد</span>'}</div>`}
+function markInput(){const i=$('#mid');const v=i.value.trim();i.value='';mark(v)}
 async function mark(mid){if(!sel)return toast('أنشئ فعالية أولًا');const m=members.find(m=>m.mid===mid);if(!m)return toast('رقم غير معروف');const id=sel+'_'+m._id;
  if(att.some(x=>x._id===id))return toast(m.name+' مسجّل بالفعل');
  await setDoc(doc(db,'attendance',id),{eventId:sel,uid:m._id,mid,at:new Date().toISOString()});toast('✓ '+m.name)}
@@ -118,6 +119,6 @@ function statView(){const n=members.length||1;return `<div class="grid"><div cla
 <div class="c"><h3>الأعضاء حسب الرهط</h3>${bars(RAHAT.map(r=>[r,members.filter(m=>m.raht===r).length]).filter(r=>r[1]))}</div>
 <div class="c"><h3>الحضور لكل فعالية</h3>${bars(events.map(e=>[e.title,att.filter(x=>x.eventId===e._id).length]))}</div>
 <div class="c"><h3>الأكثر التزامًا</h3>${bars(members.map(m=>[m.name,att.filter(x=>x.uid===m._id).length]).sort((a,b)=>b[1]-a[1]).slice(0,8))}</div>`}
-Object.assign(window,{go:t=>{tab=t;draw()},reg,login,reset,logout,saveProfile,addEv,addG,del,mark,startScan,stopScan,draw,setSel:v=>{sel=v;draw()},setMode:m=>{mode=m;draw()}});
+Object.assign(window,{markInput,go:t=>{tab=t;draw()},reg,login,reset,logout,saveProfile,addEv,addG,del,mark,startScan,stopScan,draw,setSel:v=>{sel=v;draw()},setMode:m=>{mode=m;draw()}});
 draw();
 </script></body></html>
