@@ -5,7 +5,7 @@
 <link rel="icon" href="logo.jpg">
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script src="jsQR.js"></script>
+<script src="jsQR.js?v=2"></script>
 <style>
 :root{--navy:#0f0f45;--gold:#c9a227;--bg:#0a0a2a;--card:#14143f;--tx:#f1eedd;--mut:#a5a5c4;--ln:#2a2a5e}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font-family:Cairo,Tahoma,sans-serif}
@@ -110,21 +110,32 @@ async function addG(){const u=$('#gl').value.trim();if(!/^(https:\/\/|photos\/|f
  await setDoc(doc(db,'gallery','g'+Date.now()),{kind:$('#gk').value,url:u,cap:$('#gc').value,at:new Date().toISOString()});toast('تمت الإضافة')}
 function attList(){return att.filter(x=>x.eventId===sel).sort((a,b)=>b.at>a.at?1:-1).map(x=>{const m=members.find(m=>m.mid===x.mid);return `<div>${esc(m?.name||x.mid)} <span class="m">${esc(m?.raht||'')} · ${fmt(x.at)}</span></div>`}).join('')||'<span class="m">لا أحد بعد</span>'}
 function scanView(){return `<div class="c"><h2>تسجيل الحضور</h2><label>الفعالية</label><select id="sel" onchange="setSel(this.value)">${events.map(e=>`<option value="${e._id}">${esc(e.title)}</option>`).join('')}</select>
-<video id="v" playsinline muted style="display:none"></video><div style="display:flex;gap:8px;margin:8px 0"><button class="g" onclick="startScan()">📷 مسح QR</button><button class="o" onclick="stopScan();draw()">إيقاف</button></div>
+<video id="v" playsinline muted style="display:none"></video><div id="scst" class="m"></div><div style="display:flex;gap:8px;margin:8px 0"><button class="g" onclick="startScan()">📷 مسح QR</button><button class="o" onclick="stopScan();draw()">إيقاف</button></div>
 <label>أو أدخل رقم العضو</label><input id="mid" dir="ltr" placeholder="3-050812-0457"><button onclick="markInput()">تسجيل</button></div>
 <div class="c"><h3>حضور الفعالية</h3><div id="alist">${attList()}</div></div>`}
 function markInput(){const i=$('#mid');const v=i.value.trim();i.value='';mark(v)}
 async function mark(mid){if(!mid)return;if(!sel)return toast('أنشئ فعالية أولًا');const m=members.find(m=>m.mid===mid);if(!m)return toast('رقم غير معروف');const id=sel+'_'+m._id;
  if(att.some(x=>x._id===id))return toast(m.name+' مسجّل بالفعل');
  try{await setDoc(doc(db,'attendance',id),{eventId:sel,uid:m._id,mid,at:new Date().toISOString()});toast('✓ '+m.name)}catch(e){console.error(e);toast('تعذّر التسجيل — تحقق من نشر القواعد')}}
+const say=t=>{const e=$('#scst');if(e)e.textContent=t};
 async function startScan(){
  if(stream)return;
- if(typeof jsQR==='undefined')return toast('تعذّر تحميل مكتبة المسح، حدّث الصفحة');
- try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}})}catch(e){return toast('اسمح بالكاميرا من إعدادات المتصفح أو أدخل الرقم يدويًا')}
- const v=$('#v');v.style.display='block';v.srcObject=stream;await v.play();
- const cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true});
- timer=setInterval(()=>{if(!v.videoWidth)return;const w=Math.min(640,v.videoWidth),h=Math.round(v.videoHeight*w/v.videoWidth);cv.width=w;cv.height=h;cx.drawImage(v,0,0,w,h);
-  const r=jsQR(cx.getImageData(0,0,w,h).data,w,h);if(r&&r.data&&r.data!==last){last=r.data;mark(last.trim());setTimeout(()=>last='',3000)}},250)}
+ if(typeof jsQR==='undefined'&&!('BarcodeDetector' in window))return toast('مكتبة المسح غير محمّلة. تأكد من رفع ملف jsQR.js ثم حدّث الصفحة');
+ if(!navigator.mediaDevices?.getUserMedia)return toast('هذا المتصفح لا يدعم الكاميرا. افتح الموقع من Chrome');
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false})}
+ catch(e){stream=null;return toast('الكاميرا: '+(e.name==='NotAllowedError'?'لم تسمح بالإذن. اضغط على القفل بجانب العنوان واسمح بالكاميرا':e.name))}
+ const v=$('#v');v.setAttribute('playsinline','');v.muted=true;v.style.display='block';v.srcObject=stream;
+ try{await v.play()}catch(e){}
+ say('الكاميرا تعمل — وجّه رمز QR نحوها وقرّبه حتى يملأ جزءًا كبيرًا من الشاشة');
+ const det='BarcodeDetector' in window?new BarcodeDetector({formats:['qr_code']}):null;
+ const cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true});let busy=false;
+ timer=setInterval(async()=>{
+  if(busy||!v.videoWidth)return;busy=true;
+  try{let val=null;
+   if(det){try{const r=await det.detect(v);if(r[0])val=r[0].rawValue}catch(e){}}
+   if(!val&&typeof jsQR!=='undefined'){const w=Math.min(960,v.videoWidth),h=Math.round(v.videoHeight*w/v.videoWidth);cv.width=w;cv.height=h;cx.drawImage(v,0,0,w,h);const r=jsQR(cx.getImageData(0,0,w,h).data,w,h,{inversionAttempts:'attemptBoth'});if(r)val=r.data}
+   if(val&&val!==last){last=val.trim();say('تمت قراءة: '+last);mark(last);setTimeout(()=>last='',3000)}
+  }finally{busy=false}},250)}
 function stopScan(){clearInterval(timer);stream&&stream.getTracks().forEach(t=>t.stop());stream=null;const v=$('#v');if(v)v.style.display='none'}
 function memView(){const isA=m=>m.email&&(admins.some(a=>a._id===m.email)||ADMIN_EMAILS.map(x=>x.toLowerCase()).includes(m.email));
  const em=editing&&members.find(m=>m._id===editing);
