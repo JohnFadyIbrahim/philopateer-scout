@@ -28,12 +28,13 @@ label,.m{font-size:13px;color:var(--mut)}
 .ph img{width:100%;border-radius:10px}video{width:100%;border-radius:10px;background:#000}
 </style></head><body>
 <header><img src="logo.jpg" alt="logo"><div><h1>Philopateer Scout Team</h1><p>فريق أبي سيفين الكشفي بكنيسة السيدة العذراء مريم بمسرة<br>1986</p></div><button id="out" class="o" style="display:none" onclick="logout()">خروج</button></header>
-<nav id="nav"></nav><main id="app"><div class="c">جارٍ التحميل…</div></main><div id="toast"></div>
+<nav id="nav"></nav><main id="app"><div class="c">جارٍ التحميل…</div></main><div id="toast"></div><p class="m" style="text-align:center">الإصدار 3</p>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {getFirestore,collection,doc,setDoc,deleteDoc,onSnapshot,query,where} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import {firebaseConfig,ADMIN_EMAILS,RAHAT} from "./firebase-config.js";
+window.addEventListener('error',e=>{const t=document.getElementById('toast');if(t)t.innerHTML='<div class="msg">خطأ: '+String(e.message).replace(/</g,'')+'</div>'});
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -110,16 +111,22 @@ async function addG(){const u=$('#gl').value.trim();if(!/^(https:\/\/|photos\/|f
  await setDoc(doc(db,'gallery','g'+Date.now()),{kind:$('#gk').value,url:u,cap:$('#gc').value,at:new Date().toISOString()});toast('تمت الإضافة')}
 function attList(){return att.filter(x=>x.eventId===sel).sort((a,b)=>b.at>a.at?1:-1).map(x=>{const m=members.find(m=>m.mid===x.mid);return `<div>${esc(m?.name||x.mid)} <span class="m">${esc(m?.raht||'')} · ${fmt(x.at)}</span></div>`}).join('')||'<span class="m">لا أحد بعد</span>'}
 function scanView(){return `<div class="c"><h2>تسجيل الحضور</h2><label>الفعالية</label><select id="sel" onchange="setSel(this.value)">${events.map(e=>`<option value="${e._id}">${esc(e.title)}</option>`).join('')}</select>
-<video id="v" playsinline muted style="display:none"></video><div id="scst" class="m"></div><div style="display:flex;gap:8px;margin:8px 0"><button class="g" onclick="startScan()">📷 مسح QR</button><button class="o" onclick="stopScan();draw()">إيقاف</button></div>
+<video id="v" playsinline muted style="display:none"></video><div id="scst" class="m"></div><div style="display:flex;gap:8px;margin:8px 0"><button class="g" onclick="startScan()">📷 مسح QR</button><button class="o" onclick="stopScan();draw()">إيقاف</button></div><label class="m">إذا لم تعمل الكاميرا المباشرة: التقط صورة واضحة للـ QR</label><input id="qf" type="file" accept="image/*" capture="environment" onchange="scanPhoto(this)">
 <label>أو أدخل رقم العضو</label><input id="mid" dir="ltr" placeholder="3-050812-0457"><button onclick="markInput()">تسجيل</button></div>
 <div class="c"><h3>حضور الفعالية</h3><div id="alist">${attList()}</div></div>`}
 function markInput(){const i=$('#mid');const v=i.value.trim();i.value='';mark(v)}
 async function mark(mid){if(!mid)return;if(!sel)return toast('أنشئ فعالية أولًا');const m=members.find(m=>m.mid===mid);if(!m)return toast('رقم غير معروف');const id=sel+'_'+m._id;
  if(att.some(x=>x._id===id))return toast(m.name+' مسجّل بالفعل');
  try{await setDoc(doc(db,'attendance',id),{eventId:sel,uid:m._id,mid,at:new Date().toISOString()});toast('✓ '+m.name)}catch(e){console.error(e);toast('تعذّر التسجيل — تحقق من نشر القواعد')}}
+function scanPhoto(inp){const f=inp.files[0];if(!f)return;const img=new Image();
+ img.onload=()=>{const cv=document.createElement('canvas'),k=Math.min(1,1200/Math.max(img.width,img.height));cv.width=img.width*k;cv.height=img.height*k;const cx=cv.getContext('2d');cx.drawImage(img,0,0,cv.width,cv.height);
+  const r=typeof jsQR!=='undefined'&&jsQR(cx.getImageData(0,0,cv.width,cv.height).data,cv.width,cv.height,{inversionAttempts:'attemptBoth'});
+  inp.value='';if(r&&r.data){say('تمت قراءة: '+r.data);mark(r.data.trim())}else toast('لم يتم العثور على QR في الصورة، أعد التصوير')};
+ img.onerror=()=>toast('تعذّر فتح الصورة');img.src=URL.createObjectURL(f)}
 const say=t=>{const e=$('#scst');if(e)e.textContent=t};
 async function startScan(){
- if(stream)return;
+ toast('جارٍ فتح الكاميرا…');say('جارٍ فتح الكاميرا…');
+ if(stream){stopScan()}
  if(typeof jsQR==='undefined'&&!('BarcodeDetector' in window))return toast('مكتبة المسح غير محمّلة. تأكد من رفع ملف jsQR.js ثم حدّث الصفحة');
  if(!navigator.mediaDevices?.getUserMedia)return toast('هذا المتصفح لا يدعم الكاميرا. افتح الموقع من Chrome');
  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false})}
@@ -157,6 +164,6 @@ function statView(){const n=members.length||1;return `<div class="grid"><div cla
 <div class="c"><h3>الأعضاء حسب الرهط</h3>${bars(RAHAT.map(r=>[r,members.filter(m=>m.raht===r).length]).filter(r=>r[1]))}</div>
 <div class="c"><h3>الحضور لكل فعالية</h3>${bars(events.map(e=>[e.title,att.filter(x=>x.eventId===e._id).length]))}</div>
 <div class="c"><h3>الأكثر التزامًا</h3>${bars(members.map(m=>[m.name,att.filter(x=>x.uid===m._id).length]).sort((a,b)=>b[1]-a[1]).slice(0,8))}</div>`}
-Object.assign(window,{cancelEdit,markInput,editMember,saveEdit,promote,addAdmin,go:t=>{tab=t;draw()},reg,login,reset,logout,saveProfile,addEv,addG,del,mark,startScan,stopScan,draw,setSel:v=>{stopScan();sel=v;draw()},setMode:m=>{mode=m;draw()}});
+Object.assign(window,{scanPhoto,say,cancelEdit,markInput,editMember,saveEdit,promote,addAdmin,go:t=>{tab=t;draw()},reg,login,reset,logout,saveProfile,addEv,addG,del,mark,startScan,stopScan,draw,setSel:v=>{stopScan();sel=v;draw()},setMode:m=>{mode=m;draw()}});
 draw();
 </script></body></html>
