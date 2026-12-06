@@ -5,6 +5,7 @@
 <link rel="icon" href="logo.jpg">
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
 <style>
 :root{--navy:#0f0f45;--gold:#c9a227;--bg:#0a0a2a;--card:#14143f;--tx:#f1eedd;--mut:#a5a5c4;--ln:#2a2a5e}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font-family:Cairo,Tahoma,sans-serif}
@@ -38,30 +39,37 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safe=u=>/^(https:\/\/|photos\/|files\/)/.test(u)?u:'#';
 const fmt=d=>d?new Date(d).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'}):'';
-let uid,admin=false,me=null,members=[],events=[],att=[],gal=[],tab='',sel='',stream=null,timer=null,last='',unsubs=[],mode='login',ready=false,confirmArm=0;
+let uid,admin=false,me=null,members=[],events=[],att=[],gal=[],tab='',sel='',stream=null,timer=null,last='',unsubs=[],mode='login',ready=false,confirmArm=0,adminUnsub=null,email='',admins=[],editing='',isSuper=false,lastAdmin=null;
 const toast=m=>{$('#toast').innerHTML='<div class="msg">'+esc(m)+'</div>';setTimeout(()=>$('#toast').innerHTML='',3200)};
 const list=s=>s.docs.map(d=>({_id:d.id,...d.data()}));
 const sub=(q,f)=>unsubs.push(onSnapshot(q,s=>{f(s);draw()},e=>console.error(e)));
-onAuthStateChanged(auth,u=>{
- unsubs.forEach(f=>f());unsubs=[];members=[];events=[];att=[];gal=[];me=null;ready=false;stopScan();
- $('#out').style.display=u?'':'none';
- if(!u){uid=null;admin=false;draw();return}
- uid=u.uid;admin=ADMIN_EMAILS.map(x=>x.toLowerCase()).includes((u.email||'').toLowerCase());tab=admin?'scan':'profile';
+function startData(){
+ unsubs.forEach(f=>f());unsubs=[];members=[];events=[];att=[];gal=[];me=null;ready=false;admins=[];editing='';tab=admin?'scan':'profile';
  sub(collection(db,'events'),s=>{events=list(s).sort((a,b)=>(a.date||'')<(b.date||'')?-1:1);if(!sel&&events.length)sel=events[events.length-1]._id});
  sub(collection(db,'gallery'),s=>gal=list(s).sort((a,b)=>b.at>a.at?1:-1));
- if(admin){sub(collection(db,'attendance'),s=>att=list(s));sub(collection(db,'members'),s=>{members=list(s);ready=true})}
+ if(admin){sub(collection(db,'attendance'),s=>att=list(s));sub(collection(db,'admins'),s=>admins=list(s));sub(collection(db,'members'),s=>{members=list(s);ready=true})}
  else{sub(query(collection(db,'attendance'),where('uid','==',uid)),s=>att=list(s));sub(doc(db,'members',uid),s=>{me=s.exists()?s.data():null;ready=true})}
+}
+onAuthStateChanged(auth,u=>{
+ unsubs.forEach(f=>f());unsubs=[];adminUnsub&&adminUnsub();adminUnsub=null;lastAdmin=null;stopScan();
+ members=[];events=[];att=[];gal=[];me=null;ready=false;
+ $('#out').style.display=u?'':'none';
+ if(!u){uid=null;admin=false;draw();return}
+ uid=u.uid;email=(u.email||'').toLowerCase();isSuper=ADMIN_EMAILS.map(x=>x.toLowerCase()).includes(email);
+ const set=a=>{if(a!==lastAdmin){lastAdmin=a;admin=a;startData()}};
+ adminUnsub=onSnapshot(doc(db,'admins',email),s=>set(isSuper||s.exists()),()=>set(isSuper));
 });
 function draw(){
  const a=$('#app');
+ if(uid&&ready&&tab==='scan'&&stream&&$('#alist')){$('#alist').innerHTML=attList();return}
  if(!uid){$('#nav').innerHTML='';stopScan();a.innerHTML=authView();return}
  if(!ready){a.innerHTML='<div class="c">جارٍ التحميل…</div>';return}
- const tabs=admin?[['scan','تسجيل الحضور'],['events','الفعاليات'],['members','الأعضاء'],['stats','الإحصائيات'],['gal','الصور والروابط']]:me?[['profile','ملفي'],['events','الفعاليات'],['gal','الصور والروابط']]:[];
+ const tabs=admin?[['scan','تسجيل الحضور'],['events','الفعاليات'],['members','الأعضاء'],['stats','الإحصائيات'],['gal','الصور والروابط'],['admins','المشرفون']]:me?[['profile','ملفي'],['events','الفعاليات'],['gal','الصور والروابط']]:[];
  if(tabs.length&&!tabs.some(t=>t[0]===tab))tab=tabs[0][0];
  $('#nav').innerHTML=tabs.map(t=>`<button class="${t[0]===tab?'on':''}" onclick="go('${t[0]}')">${t[1]}</button>`).join('');
  if(tab!=='scan')stopScan();
  if(!admin&&!me){a.innerHTML=profileForm();return}
- a.innerHTML=({profile:profView,events:evView,gal:galView,scan:scanView,members:memView,stats:statView})[tab]();
+ a.innerHTML=({profile:profView,events:evView,gal:galView,scan:scanView,members:memView,stats:statView,admins:adminsView})[tab]();
  if(tab==='profile'&&me)new QRCode($('#qr'),{text:me.mid,width:170,height:170,colorDark:'#0f0f45'});
  if(tab==='scan'&&$('#sel'))$('#sel').value=sel;
 }
@@ -76,7 +84,7 @@ const errs={'auth/email-already-in-use':'هذا البريد مسجّل بالف
 async function saveData(v,id){
  let h=0;for(const ch of id)h=(h*31+ch.charCodeAt(0))%10000;const r=+v.r;
  const mid=`${r+1}-${v.b.replace(/-/g,'').slice(2)}-${String(h).padStart(4,'0')}`;
- try{await setDoc(doc(db,'members',id),{name:v.n,birth:v.b,raht:RAHAT[r],phone:(v.p||'').trim(),mid,created:new Date().toISOString()})}catch(e){toast('تعذّر الحفظ')}}
+ try{await setDoc(doc(db,'members',id),{name:v.n,birth:v.b,raht:RAHAT[r],phone:(v.p||'').trim(),email:(auth.currentUser?.email||'').toLowerCase(),mid,created:new Date().toISOString()})}catch(e){toast('تعذّر الحفظ')}}
 async function saveProfile(){const v={n:$('#n').value.trim(),b:$('#b').value,r:$('#r').value,p:$('#p').value};if(!v.n||!v.b)return toast('أدخل الاسم وتاريخ الميلاد');saveData(v,uid)}
 async function reg(){const em=$('#em').value.trim(),pw=$('#pw').value;
  const v={n:$('#n').value.trim(),b:$('#b').value,r:$('#r').value,p:$('#p').value};
@@ -100,25 +108,44 @@ function galView(){return (admin?`<div class="c"><h2>إضافة</h2><label>ال�
  `<div class="grid">${gal.map(g=>`<div class="c ph">${g.kind==='photo'?`<img src="${safe(g.url)}" alt="">`:`<a href="${safe(g.url)}" target="_blank" rel="noopener">🔗 ${esc(g.url)}</a>`}<p>${esc(g.cap)}</p>${admin?`<button class="o" onclick="del('gallery','${g._id}')">حذف</button>`:''}</div>`).join('')||'<div class="c m">لا يوجد محتوى بعد</div>'}</div>`}
 async function addG(){const u=$('#gl').value.trim();if(!/^(https:\/\/|photos\/|files\/)/.test(u))return toast('الرابط غير صالح');
  await setDoc(doc(db,'gallery','g'+Date.now()),{kind:$('#gk').value,url:u,cap:$('#gc').value,at:new Date().toISOString()});toast('تمت الإضافة')}
+function attList(){return att.filter(x=>x.eventId===sel).sort((a,b)=>b.at>a.at?1:-1).map(x=>{const m=members.find(m=>m.mid===x.mid);return `<div>${esc(m?.name||x.mid)} <span class="m">${esc(m?.raht||'')} · ${fmt(x.at)}</span></div>`}).join('')||'<span class="m">لا أحد بعد</span>'}
 function scanView(){return `<div class="c"><h2>تسجيل الحضور</h2><label>الفعالية</label><select id="sel" onchange="setSel(this.value)">${events.map(e=>`<option value="${e._id}">${esc(e.title)}</option>`).join('')}</select>
-<video id="v" playsinline muted style="display:none"></video><div style="display:flex;gap:8px;margin:8px 0"><button class="g" onclick="startScan()">📷 مسح QR</button><button class="o" onclick="stopScan()">إيقاف</button></div>
+<video id="v" playsinline muted style="display:none"></video><div style="display:flex;gap:8px;margin:8px 0"><button class="g" onclick="startScan()">📷 مسح QR</button><button class="o" onclick="stopScan();draw()">إيقاف</button></div>
 <label>أو أدخل رقم العضو</label><input id="mid" dir="ltr" placeholder="3-050812-0457"><button onclick="markInput()">تسجيل</button></div>
-<div class="c"><h3>حضور الفعالية</h3>${att.filter(x=>x.eventId===sel).sort((a,b)=>b.at>a.at?1:-1).map(x=>{const m=members.find(m=>m.mid===x.mid);return `<div>${esc(m?.name||x.mid)} <span class="m">${esc(m?.raht||'')} · ${fmt(x.at)}</span></div>`}).join('')||'<span class="m">لا أحد بعد</span>'}</div>`}
+<div class="c"><h3>حضور الفعالية</h3><div id="alist">${attList()}</div></div>`}
 function markInput(){const i=$('#mid');const v=i.value.trim();i.value='';mark(v)}
-async function mark(mid){if(!sel)return toast('أنشئ فعالية أولًا');const m=members.find(m=>m.mid===mid);if(!m)return toast('رقم غير معروف');const id=sel+'_'+m._id;
+async function mark(mid){if(!mid)return;if(!sel)return toast('أنشئ فعالية أولًا');const m=members.find(m=>m.mid===mid);if(!m)return toast('رقم غير معروف');const id=sel+'_'+m._id;
  if(att.some(x=>x._id===id))return toast(m.name+' مسجّل بالفعل');
- await setDoc(doc(db,'attendance',id),{eventId:sel,uid:m._id,mid,at:new Date().toISOString()});toast('✓ '+m.name)}
-async function startScan(){if(!('BarcodeDetector' in window))return toast('المتصفح لا يدعم المسح، استخدم الإدخال اليدوي');
- try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}})}catch(e){return toast('لا يمكن فتح الكاميرا')}
- const v=$('#v');v.style.display='block';v.srcObject=stream;v.play();const d=new BarcodeDetector({formats:['qr_code']});
- timer=setInterval(async()=>{try{const r=await d.detect(v);if(r[0]&&r[0].rawValue!==last){last=r[0].rawValue;mark(last);setTimeout(()=>last='',3000)}}catch(e){}},400)}
+ try{await setDoc(doc(db,'attendance',id),{eventId:sel,uid:m._id,mid,at:new Date().toISOString()});toast('✓ '+m.name)}catch(e){console.error(e);toast('تعذّر التسجيل — تحقق من نشر القواعد')}}
+async function startScan(){
+ if(stream)return;
+ if(typeof jsQR==='undefined')return toast('تعذّر تحميل مكتبة المسح، حدّث الصفحة');
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}})}catch(e){return toast('اسمح بالكاميرا من إعدادات المتصفح أو أدخل الرقم يدويًا')}
+ const v=$('#v');v.style.display='block';v.srcObject=stream;await v.play();
+ const cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true});
+ timer=setInterval(()=>{if(!v.videoWidth)return;const w=Math.min(640,v.videoWidth),h=Math.round(v.videoHeight*w/v.videoWidth);cv.width=w;cv.height=h;cx.drawImage(v,0,0,w,h);
+  const r=jsQR(cx.getImageData(0,0,w,h).data,w,h);if(r&&r.data&&r.data!==last){last=r.data;mark(last.trim());setTimeout(()=>last='',3000)}},250)}
 function stopScan(){clearInterval(timer);stream&&stream.getTracks().forEach(t=>t.stop());stream=null;const v=$('#v');if(v)v.style.display='none'}
-function memView(){return `<div class="c"><h2>الأعضاء (${members.length})</h2><div class="tw"><table><tr><th>الاسم</th><th>الرقم</th><th>الرهط</th><th>الميلاد</th><th>الهاتف</th><th>الحضور</th></tr>${members.map(m=>`<tr><td>${esc(m.name)}</td><td dir="ltr">${esc(m.mid)}</td><td>${esc(m.raht)}</td><td>${esc(m.birth)}</td><td dir="ltr">${esc(m.phone)}</td><td>${att.filter(x=>x.uid===m._id).length}</td></tr>`).join('')}</table></div></div>`}
+function memView(){const isA=m=>m.email&&(admins.some(a=>a._id===m.email)||ADMIN_EMAILS.map(x=>x.toLowerCase()).includes(m.email));
+ const em=editing&&members.find(m=>m._id===editing);
+ return (em?`<div class="c"><h2>تعديل بيانات العضو</h2><label>الاسم</label><input id="en" value="${esc(em.name)}"><label>تاريخ الميلاد</label><input id="eb" type="date" value="${esc(em.birth)}"><label>الرهط</label><select id="er">${RAHAT.map((r,i)=>`<option value="${i}" ${r===em.raht?'selected':''}>${esc(r)}</option>`).join('')}</select><label>الهاتف</label><input id="eph" value="${esc(em.phone)}"><p class="m">رقم العضو ${esc(em.mid)} يبقى كما هو حتى يظل الـ QR صالحًا.</p><button class="g" onclick="saveEdit()">حفظ</button> <button class="o" onclick="cancelEdit()">إلغاء</button></div>`:'')+
+ `<div class="c"><h2>الأعضاء (${members.length})</h2><div class="tw"><table><tr><th>الاسم</th><th>الرقم</th><th>الرهط</th><th>الميلاد</th><th>الهاتف</th><th>الحضور</th><th></th></tr>${members.map(m=>`<tr><td>${esc(m.name)}</td><td dir="ltr">${esc(m.mid)}</td><td>${esc(m.raht)}</td><td>${esc(m.birth)}</td><td dir="ltr">${esc(m.phone)}</td><td>${att.filter(x=>x.uid===m._id).length}</td>
+ <td><button class="o" onclick="editMember('${m._id}')">تعديل</button> ${m.email?(isA(m)?'<span class="m">مشرف ✓</span>':`<button class="o" onclick="promote('${esc(m.email)}')">ترقية لمشرف</button>`):''} <button class="o" onclick="del('members','${m._id}')">حذف</button></td></tr>`).join('')}</table></div></div>`}
+function cancelEdit(){editing='';draw()}
+function editMember(id){editing=id;draw()}
+async function saveEdit(){const n=$('#en').value.trim(),b=$('#eb').value;if(!n||!b)return toast('أدخل الاسم وتاريخ الميلاد');
+ try{await setDoc(doc(db,'members',editing),{name:n,birth:b,raht:RAHAT[+$('#er').value],phone:$('#eph').value.trim()},{merge:true});editing='';toast('تم الحفظ');draw()}catch(e){toast('تعذّر الحفظ — تحقق من القواعد')}}
+const promote=e=>setDoc(doc(db,'admins',e),{email:e,at:new Date().toISOString()}).then(()=>toast('تمت الترقية')).catch(()=>toast('تعذّرت الترقية'));
+async function addAdmin(){const e=$('#ae').value.trim().toLowerCase();if(!e.includes('@'))return toast('بريد غير صحيح');promote(e)}
+function adminsView(){const sup=ADMIN_EMAILS.map(x=>x.toLowerCase());return `<div class="c"><h2>المشرفون</h2>
+${sup.map(e=>`<div dir="ltr" style="text-align:right">${esc(e)} <span class="m">(رئيسي)</span></div>`).join('')}
+${admins.filter(a=>!sup.includes(a._id)).map(a=>`<div dir="ltr" style="text-align:right">${esc(a._id)} <button class="o" onclick="del('admins','${esc(a._id)}')">إزالة</button></div>`).join('')}
+<label>إضافة مشرف بالبريد الإلكتروني (نفس بريد حسابه على الموقع)</label><input id="ae" dir="ltr" type="email"><button class="g" onclick="addAdmin()">إضافة</button></div>`}
 function bars(rows){const mx=Math.max(1,...rows.map(r=>r[1]));return rows.map(r=>`<div class="row"><span>${esc(r[0])}</span><div class="bar" style="width:${r[1]/mx*55}%"></div><b>${r[1]}</b></div>`).join('')||'<span class="m">لا بيانات</span>'}
 function statView(){const n=members.length||1;return `<div class="grid"><div class="c"><h3>الأعضاء</h3><b style="font-size:28px">${members.length}</b></div><div class="c"><h3>الفعاليات</h3><b style="font-size:28px">${events.length}</b></div><div class="c"><h3>متوسط الحضور</h3><b style="font-size:28px">${events.length?Math.round(att.length/events.length/n*100):0}%</b></div></div>
 <div class="c"><h3>الأعضاء حسب الرهط</h3>${bars(RAHAT.map(r=>[r,members.filter(m=>m.raht===r).length]).filter(r=>r[1]))}</div>
 <div class="c"><h3>الحضور لكل فعالية</h3>${bars(events.map(e=>[e.title,att.filter(x=>x.eventId===e._id).length]))}</div>
 <div class="c"><h3>الأكثر التزامًا</h3>${bars(members.map(m=>[m.name,att.filter(x=>x.uid===m._id).length]).sort((a,b)=>b[1]-a[1]).slice(0,8))}</div>`}
-Object.assign(window,{markInput,go:t=>{tab=t;draw()},reg,login,reset,logout,saveProfile,addEv,addG,del,mark,startScan,stopScan,draw,setSel:v=>{sel=v;draw()},setMode:m=>{mode=m;draw()}});
+Object.assign(window,{cancelEdit,markInput,editMember,saveEdit,promote,addAdmin,go:t=>{tab=t;draw()},reg,login,reset,logout,saveProfile,addEv,addG,del,mark,startScan,stopScan,draw,setSel:v=>{stopScan();sel=v;draw()},setMode:m=>{mode=m;draw()}});
 draw();
 </script></body></html>

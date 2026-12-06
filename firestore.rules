@@ -1,14 +1,25 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // ضع نفس بريد الأدمن هنا (بحروف صغيرة)
-    function isAdmin() {
+    // المشرف الرئيسي (ثابت). غيّر البريد إن لزم (بحروف صغيرة)
+    function isSuper() {
       return request.auth != null &&
         request.auth.token.email.lower() in ['johnfadyj2006@gmail.com'];
     }
+    // أي مشرف: الرئيسي أو من أضافه المشرفون في قائمة المشرفين
+    function isAdmin() {
+      return isSuper() ||
+        (request.auth != null &&
+         exists(/databases/$(database)/documents/admins/$(request.auth.token.email.lower())));
+    }
+    match /admins/{email} {
+      allow read: if isAdmin() || (request.auth != null && request.auth.token.email.lower() == email);
+      allow write: if isAdmin();
+    }
     match /members/{uid} {
       allow read: if isAdmin() || (request.auth != null && request.auth.uid == uid);
-      allow create, update: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null && request.auth.uid == uid;
+      allow update: if isAdmin() || (request.auth != null && request.auth.uid == uid);
       allow delete: if isAdmin();
     }
     match /events/{id}  { allow read: if request.auth != null; allow write: if isAdmin(); }
